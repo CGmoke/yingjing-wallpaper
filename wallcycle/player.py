@@ -1,0 +1,157 @@
+"""Playback controller. GUI and tray controls use the same timeline."""
+
+import math
+import time
+
+from PIL import Image
+from PyQt5.QtCore import QObject, QTimer, Qt, pyqtSignal
+
+from .library import Sequence
+
+
+class Player(QObject):
+    changed = pyqtSignal()
+    notice = pyqtSignal(str)
+
+    def __init__(self, library, desktop, config):
+        super().__init__()
+        self.lib = library
+        self.desktop = desktop
+        self.config = config
+        self.queue = Sequence()
+        self.preview = library.current or next(iter(library.paths), "")
+        self.timer = QTimer(self, singleShot=True, timerType=Qt.PreciseTimer)
+        self.timer.timeout.connect(self._timeout)
+        self.deadline = 0
+        self.running = False
+        self.unavailable = set()
+        self._last_choices = []
+
+    @property
+    def remaining(self):
+        return max(0, math.ceil(self.deadline - time.monotonic())) if self.running else 0
+
+    def save(self):
+        try:
+            self.lib.save(self.config)
+        except OSError as exc:
+            self.notice.emit(f"无法保存设置，请检查配置目录的权限和磁盘空间。{exc}")
+
+    def schedule(self):
+        self.timer.stop()
+        if self.running:
+            self.deadline = time.monotonic() + self.lib.seconds
+            # QTimer only accepts a signed 32-bit millisecond interval.
+            self._wait()
+
+    def _timeout(self):
+        if time.monotonic() < self.deadline:
+            self._wait()
+        else:
+            self.step()
+
+    def _wait(self):
+        self.timer.start(min(2_147_483_647, max(1, math.ceil(
+            (self.deadline - time.monotonic()) * 1000))))
+
+    def _choices(self):
+        choices = [p for p in self.lib.playlist if p not in self.unavailable]
+        if self._last_choices != choices:
+            self.queue.reset()
+            self._last_choices = choices
+        return choices
+
+    def play(self, preferred=None):
+        self.unavailable.clear()
+        self.queue.reset()
+        choices = self._choices()
+        path = preferred if preferred in choices else self.preview
+        self._display(path if path in choices else next(iter(choices), ""))
+
+    def _display(self, path):
+        # Check the next file right before use. A removable drive can disappear
+        # between two ticks, even if its thumbnail is still visible.
+        while path:
+            try:
+                with Image.open(path) as image:
+                    image.verify()
+            except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+                self.unavailable.add(path)
+                remaining = self._choices()
+                if not remaining:
+                    break
+                pivot = self.lib.paths.index(path)
+                path = next((p for p in self.lib.paths[pivot+1:] if p in self.lib.chosen
+                             and p not in self.unavailable), remaining[0])
+                continue
+            try:
+                if not self.lib.original:
+                    self.lib.original = self.desktop.snapshot()
+                self.desktop.show(path)
+            except (RuntimeError, OSError, ValueError) as exc:
+                self.pause()
+                self.notice.emit(f"无法切换壁纸。{exc}")
+                return
+            self.lib.current = self.preview = path
+            self.running = True
+            self.schedule()
+            self.save()
+            self.changed.emit()
+            return
+        self.pause()
+        if self.lib.chosen:
+            self.notice.emit("找不到可用的图片，已暂停。请检查原文件位置后重新开始。")
+
+    def pause(self):
+        self.running = False
+        self.timer.stop()
+        self.changed.emit()
+
+    def toggle(self):
+        if self.running:
+            self.pause()
+        else:
+            self.play()
+
+    def browse(self, path):
+        if self.running and path in self.lib.chosen:
+            self.play(path)
+        else:
+            self.preview = path
+            self.changed.emit()
+
+    def step(self, direction=1):
+        if self.running:
+            choices = self._choices()
+            path = self.queue.step(choices, self.lib.current, direction, self.lib.shuffle)
+            self._display(path)
+        elif self.lib.paths:
+            paths = self.lib.playlist if self.preview in self.lib.chosen else self.lib.paths
+            self.preview = self.queue.step(paths, self.preview, direction, False)
+            self.changed.emit()
+
+    def edited(self):
+        """Reconcile the running wallpaper after a change to the library."""
+        self.queue.reset()
+        self.unavailable.clear()
+        if self.preview not in self.lib.paths:
+            self.preview = self.lib.current or next(iter(self.lib.paths), "")
+        self.save()
+        if self.running and self.lib.current not in self.lib.chosen:
+            self.play()
+        else:
+            self.changed.emit()
+
+    def restore(self):
+        self.pause()
+        if self.lib.original:
+            try:
+                self.desktop.write(self.lib.original)
+            except (RuntimeError, OSError, ValueError) as exc:
+                self.notice.emit(f"无法恢复壁纸。{exc}")
+                return
+            self.lib.original = {}
+            self.lib.current = ""
+            self.save()
+            self.changed.emit()
+            self.notice.emit("已恢复轮播前的桌面壁纸。")

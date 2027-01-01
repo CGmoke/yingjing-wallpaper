@@ -1,0 +1,21 @@
+.TH YINGJING 1 "January 2027" "1.0.0" "User Commands"
+.SH NAME
+yingjing \- manage and rotate local wallpapers on Ubuntu GNOME
+.SH SYNOPSIS
+.B yingjing
+.RB [ \-\-autoplay " | " \-\-quit ]
+.SH DESCRIPTION
+Open the Chinese-language wallpaper manager. Select images, change the
+rotation interval and reorder the list. Removing entries leaves originals
+on disk. Closing a running slideshow hides the window. Run the command
+again to reopen it.
+.SH OPTIONS
+.TP
+.B \-\-autoplay
+Begin rotating the saved selection in the background.
+.TP
+.B \-\-quit
+Stop the current instance without changing login preferences.
+.SH FILES
+.I ~/.config/yingjing/library.json
+contains the user's saved selection and playback preferences.
