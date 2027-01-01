@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from gi.repository import Gio, GLib
+from PyQt5.QtCore import QObject, pyqtSignal
 
 from .library import atomic_write, config_home
 
@@ -57,10 +58,12 @@ def startup_enabled():
         return False
 
 
-class Desktop:
+class Desktop(QObject):
+    background_changed = pyqtSignal()
     SCHEMA = "org.gnome.desktop.background"
 
     def __init__(self):
+        super().__init__()
         src = Gio.SettingsSchemaSource.get_default()
         schema = src and src.lookup(self.SCHEMA, True)
         if not schema:
@@ -69,11 +72,24 @@ class Desktop:
         self.keys = [k for k in ("picture-uri", "picture-uri-dark", "picture-options")
                      if schema.has_key(k)]
         self.settings.delay()
+        self.handler = self.settings.connect("changed", self._changed)
+        # GSettings only notifies subscribers about keys read after connecting.
+        self.snapshot()
+
+    def _changed(self, settings, key):
+        if key in self.keys:
+            self.background_changed.emit()
 
     def snapshot(self):
         return {key: self.settings.get_string(key) for key in self.keys}
 
     def write(self, values):
+        # delay() batches the backend write, but set_string emits local signals
+        # synchronously while light and dark URIs are still being assembled.
+        with self.settings.handler_block(self.handler):
+            self._apply(values)
+
+    def _apply(self, values):
         try:
             for key in self.keys:
                 if key in values and not self.settings.set_string(key, values[key]):
@@ -84,6 +100,10 @@ class Desktop:
             self.settings.revert()
             raise
 
-    def show(self, path):
+    def wallpaper(self, path):
         uri = Path(path).as_uri()
-        self.write({"picture-uri": uri, "picture-uri-dark": uri, "picture-options": "zoom"})
+        values = {"picture-uri": uri, "picture-uri-dark": uri, "picture-options": "zoom"}
+        return {key: values[key] for key in self.keys}
+
+    def show(self, path):
+        self.write(self.wallpaper(path))

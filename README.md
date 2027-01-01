@@ -2,14 +2,14 @@
 
 适用于 Ubuntu GNOME 桌面的本地图片播放器。使用 PyQt5 和 GNOME 的背景设置接口，同步切换浅色与深色壁纸。图片在本机读取，程序不上传、不复制、不删除原图。
 
-**[下载 Ubuntu 安装包（v1.0.0）](https://github.com/CGmoke/yingjing-wallpaper/releases/download/v1.0.0/yingjing-wallpaper_1.0.0_all.deb)** · [查看最新版本和校验文件](https://github.com/CGmoke/yingjing-wallpaper/releases/latest)
+**[下载 Ubuntu 安装包（v1.0.1）](https://github.com/CGmoke/yingjing-wallpaper/releases/download/v1.0.1/yingjing-wallpaper_1.0.1_all.deb)** · [查看最新版本和校验文件](https://github.com/CGmoke/yingjing-wallpaper/releases/latest)
 
 ## 快速安装
 
 在 Ubuntu 24.04 GNOME 中下载上面的 `.deb` 文件，在下载目录打开终端并运行以下命令。
 
 ```bash
-sudo apt install ./yingjing-wallpaper_1.0.0_all.deb
+sudo apt install ./yingjing-wallpaper_1.0.1_all.deb
 yingjing
 ```
 
@@ -29,6 +29,7 @@ yingjing
 | 调整频率 | 设置 1–999 秒、分钟或小时。顺序模式会循环，随机模式每轮尽量不重复 |
 | 移除图片 | 右键移除单张，或点击「管理」选择多张再移除。管理模式的红色选择只用于移除 |
 | 暂停或退出 | 暂停会保留当前壁纸。右上角「···」可恢复轮播前的壁纸，或退出程序 |
+| 在系统设置中换壁纸 | 从 1.0.1 起，在 GNOME 中更换壁纸或调整显示方式会自动暂停轮播。点击「继续轮播」可重新开始，之后恢复壁纸会回到你手动选的那张 |
 | 登录自启 | 打开「登录时自动轮播」后，下次登录会在后台从上次播放的图片开始。要阻止下次自动播放，请关闭此开关 |
 
 如果原有图片全部勾选，新图片会自动加入轮播。如果已经限制播放数量，新添加的图片需手动勾选。播放时请保留原文件位置，原图失效时会跳过，请重新添加移动后的文件。只勾选一张可固定显示，全部取消勾选则暂停。

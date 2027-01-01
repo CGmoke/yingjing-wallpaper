@@ -1,3 +1,10 @@
+yingjing-wallpaper (1.0.1) unstable; urgency=medium
+
+  * Pause playback on external GNOME wallpaper changes.
+  * Show paused state in the preview and resume controls.
+
+ -- Local build <yingjing@local.invalid>  Fri, 01 Jan 2027 14:17:00 +0800
+
 yingjing-wallpaper (1.0.0) unstable; urgency=low
 
   * Initial local build for Ubuntu GNOME.

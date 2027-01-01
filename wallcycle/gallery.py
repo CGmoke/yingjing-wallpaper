@@ -107,6 +107,13 @@ class Preview(QLabel):
     def mouseDoubleClickEvent(self, event):
         self.fullscreen()
 
+    def status_text(self):
+        if self.player.paused:
+            return "已暂停"
+        if self.player.running and self.player.lib.current == self.player.preview:
+            return "轮播中   " + clock_text(self.player.remaining)
+        return "预览"
+
     def paintEvent(self, event):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
@@ -145,7 +152,7 @@ class Preview(QLabel):
         p.drawRoundedRect(self.rect(), 18, 18)
 
         active = self.player.running and self.player.lib.current == path
-        status = "轮播中   " + clock_text(self.player.remaining) if active else "预览"
+        status = self.status_text()
         p.setFont(font(13, True))
         label_w = p.fontMetrics().horizontalAdvance(status) + 40
         p.setBrush(QColor(15, 18, 37, 154))

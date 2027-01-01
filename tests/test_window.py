@@ -126,3 +126,21 @@ def test_resize_and_move(window, images):
     w.resize(1100, 812)
     QTest.qWait(80)
     assert w.gallery.verticalScrollBar().maximum() == 0
+
+
+def test_system_change_pauses_hidden_player(window, images):
+    w = window
+    click(w.play)
+    w.close()
+    external = desktop.Desktop()
+    external.show(images[4])
+    wait_for(lambda: not w.player.running)
+    w.present()
+    assert w.preview.status_text() == "已暂停"
+    assert w.play.text().strip() == "继续轮播"
+    assert not w.player.timer.isActive()
+    assert external.snapshot()["picture-uri"] == Path(images[4]).as_uri()
+    click(w.play)
+    assert w.player.running
+    click(w.play)
+    assert w.preview.status_text() == "已暂停"

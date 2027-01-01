@@ -365,7 +365,10 @@ class MainWindow(QMainWindow):
             b.setIcon(icon(glyph, PURPLE if checked else MUTED, 17))
             b.setIconSize(QSize(17, 17))
         self.play.setEnabled(bool(self.lib.chosen))
-        self.play.setText("  暂停轮播" if active else "  开始轮播")
+        action = "继续轮播" if self.player.paused else "开始轮播"
+        if active:
+            action = "暂停轮播"
+        self.play.setText("  " + action)
         self.play.setIcon(icon("pause" if active else "play", "white", 18))
         self.gallery.setVisible(bool(total))
         self.empty.setVisible(not total)
@@ -374,7 +377,7 @@ class MainWindow(QMainWindow):
         self.gallery.viewport().update()
         if self.tray:
             self.tray.setToolTip("映景 · " + ("正在轮播" if active else "已暂停"))
-            self.tray_toggle.setText("暂停轮播" if active else "开始轮播")
+            self.tray_toggle.setText(action)
             self.tray_toggle.setEnabled(bool(self.lib.chosen))
             self.tray_next.setEnabled(active)
 

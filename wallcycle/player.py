@@ -24,6 +24,9 @@ class Player(QObject):
         self.timer.timeout.connect(self._timeout)
         self.deadline = 0
         self.running = False
+        self.paused = bool(library.current)
+        self.expected = {}
+        self.desktop.background_changed.connect(self._background_changed)
         self.unavailable = set()
         self._last_choices = []
 
@@ -45,6 +48,8 @@ class Player(QObject):
             self._wait()
 
     def _timeout(self):
+        if not self.running:
+            return
         if time.monotonic() < self.deadline:
             self._wait()
         else:
@@ -68,6 +73,16 @@ class Player(QObject):
         path = preferred if preferred in choices else self.preview
         self._display(path if path in choices else next(iter(choices), ""))
 
+    def _background_changed(self):
+        if not self.running or self.desktop.snapshot() == self.expected:
+            return False
+        # The next playback session should restore the user's new wallpaper.
+        self.lib.original = {}
+        self.pause()
+        self.save()
+        self.notice.emit("系统壁纸已更换，映景已暂停轮播。")
+        return True
+
     def _display(self, path):
         # Check the next file right before use. A removable drive can disappear
         # between two ticks, even if its thumbnail is still visible.
@@ -85,6 +100,9 @@ class Player(QObject):
                              and p not in self.unavailable), remaining[0])
                 continue
             try:
+                # A timer can fire before the pending GSettings notification.
+                if self._background_changed():
+                    return
                 if not self.lib.original:
                     self.lib.original = self.desktop.snapshot()
                 self.desktop.show(path)
@@ -93,7 +111,11 @@ class Player(QObject):
                 self.notice.emit(f"无法切换壁纸。{exc}")
                 return
             self.lib.current = self.preview = path
+            self.expected = self.desktop.wallpaper(path)
             self.running = True
+            self.paused = False
+            if self._background_changed():
+                return
             self.schedule()
             self.save()
             self.changed.emit()
@@ -103,6 +125,7 @@ class Player(QObject):
             self.notice.emit("找不到可用的图片，已暂停。请检查原文件位置后重新开始。")
 
     def pause(self):
+        self.paused = self.paused or self.running
         self.running = False
         self.timer.stop()
         self.changed.emit()
@@ -152,6 +175,7 @@ class Player(QObject):
                 return
             self.lib.original = {}
             self.lib.current = ""
+            self.paused = False
             self.save()
             self.changed.emit()
             self.notice.emit("已恢复轮播前的桌面壁纸。")
