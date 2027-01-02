@@ -1,3 +1,10 @@
+yingjing-wallpaper (1.1.1) unstable; urgency=medium
+
+  * Discover releases through GitHub's latest redirect before using REST.
+  * Report throttling, download, validation and local storage errors separately.
+
+ -- Local build <yingjing@local.invalid>  Sat, 02 Jan 2027 15:33:00 +0800
+
 yingjing-wallpaper (1.1.0) unstable; urgency=medium
 
   * Loop local video and GIF wallpapers on X11 and preview them in the gallery.

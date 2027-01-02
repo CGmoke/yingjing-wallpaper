@@ -8,7 +8,9 @@ import re
 import subprocess
 import tempfile
 import threading
+from http.client import HTTPException
 from pathlib import Path
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from cryptography.exceptions import InvalidSignature
@@ -20,7 +22,10 @@ from .desktop import ROOT
 from .library import atomic_write, config_home
 
 REPO = "CGmoke/yingjing-wallpaper"
+RELEASES = f"https://github.com/{REPO}/releases"
 LATEST = f"https://api.github.com/repos/{REPO}/releases/latest"
+STABLE = re.compile(r"v[0-9]{1,6}(?:\.[0-9]{1,6}){2}")
+AGENT = {"User-Agent": f"Yingjing/{VERSION}"}
 PUBLIC_KEY = bytes.fromhex("2603ab30ead25fc658b49545f3a1fb4d73ad38a822c45822fbe3e853906a6409")
 USER_ROOT = Path.home() / ".local/share/yingjing"
 SYSTEM_ROOT = Path("/usr/share/yingjing")
@@ -29,7 +34,7 @@ CACHE = Path(os.getenv("XDG_CACHE_HOME") or Path.home() / ".cache") / "yingjing/
 
 
 def download(url, limit):
-    request = Request(url, headers={"User-Agent": f"Yingjing/{VERSION}"})
+    request = Request(url, headers=AGENT)
     with urlopen(request, timeout=15) as response:
         if not response.url.startswith("https://"):
             raise ValueError("下载链接无效")
@@ -39,14 +44,34 @@ def download(url, limit):
     return data
 
 
-def latest(current=VERSION):
+def _release_tag():
+    # The public latest redirect works independently of the REST API quota.
+    # Only accept an exact stable tag URL in this repository.
+    request = Request(RELEASES + "/latest", method="HEAD", headers=AGENT)
+    try:
+        with urlopen(request, timeout=8) as response:
+            prefix = RELEASES + "/tag/"
+            if response.url.startswith(prefix):
+                tag = response.url[len(prefix):]
+                if STABLE.fullmatch(tag):
+                    return tag
+    except (OSError, HTTPException):
+        pass
+
     data = json.loads(download(LATEST, 1024 * 1024))
     if not isinstance(data, dict):
         raise ValueError("版本信息无效")
     tag = data.get("tag_name", "")
     if data.get("draft") or data.get("prerelease"):
         return ""
-    if not isinstance(tag, str) or not re.fullmatch(r"v[0-9]{1,6}(?:\.[0-9]{1,6}){2}", tag):
+    if not isinstance(tag, str) or not STABLE.fullmatch(tag):
+        return ""
+    return tag
+
+
+def latest(current=VERSION):
+    tag = _release_tag()
+    if not tag:
         return ""
     version = tag[1:]
     if tuple(map(int, version.split("."))) <= tuple(map(int, current.split("."))):
@@ -68,7 +93,7 @@ def verify(version, package, manifest, signature):
 
 
 def fetch(version):
-    base = f"https://github.com/{REPO}/releases/download/v{version}/"
+    base = f"{RELEASES}/download/v{version}/"
     manifest = download(base + "SHA256SUMS", 2048)
     signature = download(base + "SHA256SUMS.sig", 64)
     package = download(base + filename(version), 16 * 1024 * 1024)
@@ -168,16 +193,31 @@ class Updates(QObject):
         threading.Thread(target=self._worker, daemon=True).start()
 
     def _worker(self):
+        operation = "检查更新"
         try:
             version = latest()
             if version and ROOT in (SYSTEM_ROOT, USER_ROOT):
+                operation = "下载更新"
                 path = fetch(version)
                 check_package(path, version)
             self.checked.emit(version, "")
-        except (InvalidSignature, ValueError, subprocess.SubprocessError):
-            self.checked.emit("", "更新校验失败，已取消安装。")
-        except (OSError, AttributeError, TypeError):
-            self.checked.emit("", "检查更新失败，请检查网络连接后重试。")
+        except HTTPError as exc:
+            if exc.code == 429 or (exc.code == 403 and (
+                    (exc.headers or {}).get("X-RateLimit-Remaining") == "0"
+                    or "rate limit" in str(exc.reason).lower())):
+                self.checked.emit("", "GitHub 暂时限制了请求次数，请稍后重试。")
+            elif exc.code == 404 and operation == "下载更新":
+                self.checked.emit("", "新版安装包或签名文件尚不可用，请稍后重试。")
+            else:
+                self.checked.emit("", f"{operation}失败，GitHub 返回 HTTP {exc.code}。")
+        except (URLError, TimeoutError, ConnectionError, HTTPException):
+            self.checked.emit("", f"{operation}失败，请检查网络连接后重试。")
+        except (ValueError, TypeError, AttributeError, InvalidSignature, subprocess.SubprocessError):
+            self.checked.emit("", "版本信息无效，请稍后重试。" if operation == "检查更新"
+                              else "更新校验失败，已取消安装。")
+        except OSError:
+            self.checked.emit("", "检查更新失败，请检查网络连接后重试。" if operation == "检查更新"
+                              else "无法保存或读取安装包，请检查缓存目录权限和磁盘空间。")
 
     def _complete(self, version, error):
         self.busy = False

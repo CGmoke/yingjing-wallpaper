@@ -2,14 +2,14 @@
 
 适用于 Ubuntu GNOME 的中文桌面壁纸播放器。支持静态图片、视频和 GIF 混排，按顺序或随机轮播。壁纸保存在原位置，播放时在本机读取。
 
-**[下载 Ubuntu 安装包（v1.1.0）](https://github.com/CGmoke/yingjing-wallpaper/releases/download/v1.1.0/yingjing-wallpaper_1.1.0_all.deb)** · [查看最新版本和校验文件](https://github.com/CGmoke/yingjing-wallpaper/releases/latest)
+**[下载 Ubuntu 安装包（v1.1.1）](https://github.com/CGmoke/yingjing-wallpaper/releases/download/v1.1.1/yingjing-wallpaper_1.1.1_all.deb)** · [查看最新版本和校验文件](https://github.com/CGmoke/yingjing-wallpaper/releases/latest)
 
 ## 快速安装
 
 在 Ubuntu 24.04 GNOME 中下载上面的 `.deb` 文件，在下载目录打开终端并运行以下命令。
 
 ```bash
-sudo apt install ./yingjing-wallpaper_1.1.0_all.deb
+sudo apt install ./yingjing-wallpaper_1.1.1_all.deb
 yingjing
 ```
 
@@ -31,7 +31,9 @@ yingjing
 - **用户目录版**（`./install.py`）在后台下载并校验新版，原子替换程序目录。下次启动生效，也可点「··· → 重启应用更新至…」立即生效。
 - **系统安装版**（`.deb`）会在后台下载，点击「··· → 安装…」并通过系统授权完成升级。完成后重启映景。
 - **直接从源码启动**时，手动检查会提示可用版本，代码通过 Git 更新。
-- **旧版本首次升级**需要安装一次 v1.1.0。已使用用户目录版的用户可以在新版源码目录按「从源码安装」安装依赖，运行 `~/.local/bin/yingjing --quit` 后再执行 `./install.py` 并重新打开应用。已使用系统包的用户请先退出映景，再执行上面的安装命令。
+- **旧版本首次升级**需要安装一次 v1.1.1。已使用用户目录版的用户可以在新版源码目录按「从源码安装」安装依赖，运行 `~/.local/bin/yingjing --quit` 后再执行 `./install.py` 并重新打开应用。已使用系统包的用户请先退出映景，再执行上面的安装命令。
+
+从 v1.1.1 起，映景优先通过 GitHub 正式版页面的跳转地址查询版本，必要时改用 GitHub API。若两条路径均不可用，手动检查会显示具体原因。
 
 更新程序只接受更新的正式版本。安装前会验证 Ed25519 发布签名、SHA-256、文件名、包名、架构和版本。断网或验证失败时继续使用现有版本。可以关闭自动更新，再通过「检查更新」手动触发。
 
@@ -80,7 +82,7 @@ sudo apt install ffmpeg python3-cryptography gir1.2-gtk-3.0 pkexec python3-gi gi
 ```bash
 /usr/bin/python3 -m pytest -q
 ./packaging/build-deb.sh
-lintian dist/yingjing-wallpaper_1.1.0_all.deb
+lintian dist/yingjing-wallpaper_1.1.1_all.deb
 ```
 
 测试依赖 python3-pytest 和 ffmpeg，使用临时配置、内存 GSettings 和 Qt 离屏渲染。打包使用 dpkg-deb 和 desktop-file-validate，生成的安装包位于 `dist/` 目录。

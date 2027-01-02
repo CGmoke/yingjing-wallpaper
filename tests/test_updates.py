@@ -3,6 +3,9 @@
 import hashlib
 import json
 import subprocess
+from types import SimpleNamespace
+from contextlib import nullcontext
+from urllib.error import HTTPError, URLError
 
 import pytest
 from cryptography.exceptions import InvalidSignature
@@ -47,6 +50,10 @@ def release(tmp_path, monkeypatch):
         assert len(data) <= limit
         return data
 
+    def unavailable(*args, **kwargs):
+        raise URLError("offline")
+
+    monkeypatch.setattr(updates, "urlopen", unavailable)
     monkeypatch.setattr(updates, "download", download)
     return root, files, version
 
@@ -104,3 +111,41 @@ def test_failed_extraction_keeps_launcher(release, tmp_path):
     with pytest.raises(subprocess.CalledProcessError):
         updates.install_user(broken, root)
     assert (root / "yingjing.py").read_text() == "old"
+
+def test_public_redirect_works_without_api(monkeypatch):
+    def redirect(request, timeout):
+        assert request.full_url == updates.RELEASES + "/latest"
+        assert request.get_method() == "HEAD"
+        return nullcontext(SimpleNamespace(url=updates.RELEASES + "/tag/v1.10.0"))
+
+    monkeypatch.setattr(updates, "urlopen", redirect)
+    monkeypatch.setattr(updates, "download", lambda *_: pytest.fail("unexpected API call"))
+    assert updates.latest("1.9.0") == "1.10.0"
+    assert not updates.latest("1.10.0")
+
+
+@pytest.mark.parametrize("location", ["https://example.org/releases/tag/v8.0.0",
+                                      updates.RELEASES + "/tag/v2.0.0-beta",
+                                      updates.RELEASES + "/tag/v2.0.0/../bad",
+                                      updates.RELEASES + "/latest"])
+def test_unexpected_redirect_uses_api(release, monkeypatch, location):
+    monkeypatch.setattr(updates, "urlopen",
+                        lambda *a, **kw: nullcontext(SimpleNamespace(url=location)))
+    assert updates.latest("1.0.0") == release[2]
+
+
+@pytest.mark.parametrize("code, reason, hint", [(403, "rate limit exceeded", "限制"),
+                                               (429, "Too Many Requests", "限制"),
+                                               (503, "Service Unavailable", "503")])
+def test_github_status_message(app, monkeypatch, code, reason, hint):
+    def denied(request, **kwargs):
+        raise HTTPError(request.full_url, code, reason, {}, None)
+
+    monkeypatch.setattr(updates, "urlopen", denied)
+    updater = updates.Updates(app)
+    updater.manual = True
+    messages = []
+    updater.message.connect(messages.append)
+    updater._worker()
+    assert hint in messages[-1] and "网络" not in messages[-1]
+    assert not updater.busy
