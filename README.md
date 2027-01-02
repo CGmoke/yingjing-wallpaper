@@ -4,6 +4,10 @@
 
 **[下载 Ubuntu 安装包（v1.1.1）](https://github.com/CGmoke/yingjing-wallpaper/releases/download/v1.1.1/yingjing-wallpaper_1.1.1_all.deb)** · [查看最新版本和校验文件](https://github.com/CGmoke/yingjing-wallpaper/releases/latest)
 
+![映景正在播放富士山短片，壁纸库中勾选了 8 项中的 6 项，每 30 秒切换](docs/yingjing-1.1.1.png)
+
+截图中的两段视频由 Ubuntu 社区壁纸制作，演示了图片和视频混排。[查看演示素材署名与许可](docs/credits.md)
+
 ## 快速安装
 
 在 Ubuntu 24.04 GNOME 中下载上面的 `.deb` 文件，在下载目录打开终端并运行以下命令。
