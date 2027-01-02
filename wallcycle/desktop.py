@@ -25,13 +25,13 @@ def desktop_entry(root, *, autostart=False):
 Type=Application
 Name=映景 · 桌面壁纸轮播
 GenericName=壁纸播放器
-Comment=管理图片，按顺序或随机切换 GNOME 桌面壁纸
+Comment=静音循环播放视频、GIF 和本地图片壁纸
 Exec="{script}"{flag}
 Icon={Path(root) / 'wallcycle' / 'icon.svg'}
 StartupWMClass=yingjing
 Terminal=false
 Categories=Utility;
-Keywords=壁纸;桌面;轮播;Wallpaper;Yingjing;
+Keywords=壁纸;桌面;动态壁纸;视频;轮播;Wallpaper;Yingjing;
 X-GNOME-Autostart-enabled=true
 """
 

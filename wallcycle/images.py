@@ -5,11 +5,13 @@ from collections import OrderedDict
 from pathlib import Path
 
 from PIL import Image, ImageOps
+
+from .motion import MOVIES, animated, poster
 from PyQt5.QtCore import QObject, QRunnable, QThreadPool, pyqtSignal
 from PyQt5.QtGui import QImage, QPixmap
 
 
-EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
+EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".bmp"} | MOVIES
 IMAGE_ERRORS = (OSError, ValueError, SyntaxError, Image.DecompressionBombError)
 
 
@@ -36,14 +38,19 @@ def scan(paths, known):
                 if source in seen:
                     duplicate += 1
                     continue
-                if item.suffix.lower() not in EXTENSIONS or not item.is_file():
+                if Path(source).suffix.lower() not in EXTENSIONS or not item.is_file():
                     invalid += 1
                     continue
-                with Image.open(source) as im:
-                    if im.format not in ("JPEG", "PNG", "WEBP", "BMP"):
+                if animated(source):
+                    if poster(source, 192, 108).isNull():
                         invalid += 1
                         continue
-                    im.verify()
+                else:
+                    with Image.open(source) as im:
+                        if im.format not in ("JPEG", "PNG", "WEBP", "BMP"):
+                            invalid += 1
+                            continue
+                        im.verify()
                 seen.add(source)
                 found.append(source)
             except IMAGE_ERRORS + (RuntimeError,):
@@ -52,6 +59,9 @@ def scan(paths, known):
 
 
 def read_image(path, width, height):
+    if animated(path):
+        image = poster(path, width, height)
+        return image, (image.width(), image.height())
     try:
         with Image.open(path) as source:
             transposed = source.getexif().get(274, 1) in (5, 6, 7, 8)

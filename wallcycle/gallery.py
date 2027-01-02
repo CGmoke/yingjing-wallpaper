@@ -8,6 +8,7 @@ from PyQt5.QtGui import QColor, QDrag, QLinearGradient, QPainter, QPen
 from PyQt5.QtWidgets import (QApplication, QDialog, QLabel, QListView, QMenu, QStyle,
                              QStyledItemDelegate)
 
+from .motion import Decoder, animated
 from .style import DANGER, MUTED, PURPLE, button, cover, font, icon
 
 
@@ -53,9 +54,16 @@ class Preview(QLabel):
         self.expand = self.tool("expand", "全屏预览", self.fullscreen)
         self.back = self.tool("left", "上一张", lambda: player.step(-1))
         self.next = self.tool("right", "下一张", lambda: player.step(1))
-        self.add = button(" 添加图片", add, "plus", "white", "primary")
+        self.add = button(" 添加壁纸", add, "plus", "white", "primary")
         self.add.setParent(self)
         self.add.setFixedSize(144, 46)
+        self.sample = Decoder(self)
+        self.sample.frame.connect(self.update)
+        self.sample.failed.connect(self.preview_failed)
+        player.motion.decoder.frame.connect(self.live_frame)
+        self.try_video = self.tool("play", "静音预览", self.toggle_preview)
+        self.try_video.setCheckable(True)
+        self.try_video.hide()
         self.tick = QTimer(self, interval=500)
         self.tick.timeout.connect(self.update)
         pictures.ready.connect(lambda path: self.update() if path == player.preview else None)
@@ -66,6 +74,7 @@ class Preview(QLabel):
 
     def hideEvent(self, event):
         self.tick.stop()
+        self.stop_preview()
         super().hideEvent(event)
 
     def tool(self, name, hint, action):
@@ -79,14 +88,50 @@ class Preview(QLabel):
     def resizeEvent(self, event):
         w, h = self.width(), self.height()
         self.expand.move(w-54, 17)
+        self.try_video.move(w-101, 17)
         self.back.move(w-164, h-61)
         self.next.move(w-55, h-61)
         self.add.move((w-self.add.width())//2, h//2+40)
+
+    def live_frame(self):
+        if self.isVisible() and self.player.motion.decoder.path == self.player.preview:
+            self.update()
+
+    def stop_preview(self):
+        self.sample.stop()
+        self.try_video.setChecked(False)
+        self.try_video.setIcon(icon("play", "white", 18))
+        self.try_video.setToolTip("静音预览")
+
+    def preview_failed(self):
+        self.stop_preview()
+        self.player.notice.emit("无法预览动态壁纸，请检查文件和 FFmpeg。")
+
+    def toggle_preview(self):
+        if self.sample.path:
+            self.stop_preview()
+        else:
+            self.sample.start(self.player.preview, 960, 600)
+            self.try_video.setIcon(icon("pause", "white", 18))
+            self.try_video.setToolTip("停止预览")
+        self.update()
+
+    def image(self):
+        path = self.player.preview
+        for decoder in (self.player.motion.decoder, self.sample):
+            if decoder.path == path and not decoder.pixmap.isNull():
+                return decoder.pixmap, (decoder.pixmap.width(), decoder.pixmap.height())
+        return self.pictures.get(path, True)
 
     def refresh(self):
         empty = not self.player.lib.paths
         self.add.setVisible(empty)
         self.expand.setVisible(not empty)
+        path = self.player.preview
+        can_preview = animated(path) and path != self.player.motion.decoder.path
+        if self.sample.path and (self.sample.path != path or not can_preview):
+            self.stop_preview()
+        self.try_video.setVisible(can_preview)
         for btn in (self.back, self.next):
             btn.setVisible(not empty)
             btn.setEnabled(len(self._paths()) > 1)
@@ -97,20 +142,44 @@ class Preview(QLabel):
         return lib.playlist if self.player.preview in lib.chosen else lib.paths
 
     def fullscreen(self):
-        result = self.pictures.get(self.player.preview, True)
+        path = self.player.preview
+        result = self.image()
         if result and not result[0].isNull():
             viewer = FullImage(self, result[0], Path(self.player.preview).name)
+            if animated(path):
+                stream = self.player.motion.decoder
+                if stream.path != path:
+                    stream = self.sample
+                if not stream.path:
+                    self.toggle_preview()
+
+                def render():
+                    if stream.path == path:
+                        viewer.pixmap = stream.pixmap
+                        viewer.update()
+
+                stream.frame.connect(render)
             viewer.showFullScreen()
             viewer.exec_()
+            if animated(path):
+                stream.frame.disconnect(render)
+                if stream is self.sample:
+                    self.stop_preview()
             viewer.deleteLater()
 
     def mouseDoubleClickEvent(self, event):
         self.fullscreen()
 
     def status_text(self):
+        if self.sample.path:
+            return "动态预览"
         if self.player.paused:
             return "已暂停"
         if self.player.running and self.player.lib.current == self.player.preview:
+            if self.player.motion.decoder.path:
+                if len(self.player.lib.chosen) == 1:
+                    return "动态循环"
+                return "动态轮播   " + clock_text(self.player.remaining)
             return "轮播中   " + clock_text(self.player.remaining)
         return "预览"
 
@@ -131,11 +200,11 @@ class Preview(QLabel):
             p.drawText(0, h//2-47, w, 40, Qt.AlignCenter, "添加你的第一组壁纸")
             p.setFont(font(14))
             p.setPen(QColor("#666682"))
-            p.drawText(0, h//2-4, w, 28, Qt.AlignCenter, "也可以把图片或文件夹拖到这里")
+            p.drawText(0, h//2-4, w, 28, Qt.AlignCenter, "也可以把图片、视频或文件夹拖到这里")
             return
 
         path = self.player.preview
-        result = self.pictures.get(path, True)
+        result = self.image()
         p.setBrush(QColor("#34364D"))
         p.drawRoundedRect(self.rect(), 18, 18)
         if result and not result[0].isNull():
@@ -143,7 +212,7 @@ class Preview(QLabel):
         else:
             p.setPen(Qt.white)
             p.setFont(font(15))
-            p.drawText(self.rect(), Qt.AlignCenter, "图片不可用，请检查原文件" if result else "正在加载…")
+            p.drawText(self.rect(), Qt.AlignCenter, "壁纸不可用，请检查原文件" if result else "正在加载…")
         p.setPen(Qt.NoPen)
         fade = QLinearGradient(0, h-140, 0, h)
         fade.setColorAt(0, QColor(10, 13, 35, 0))
@@ -167,6 +236,8 @@ class Preview(QLabel):
         p.setFont(font(13))
         p.setPen(QColor("#E9EBF5"))
         dimensions = " × ".join(map(str, result[1])) if result and result[1][0] else ""
+        if animated(path):
+            dimensions = Path(path).suffix[1:].upper() + "   ·   静音循环"
         if path not in self.player.lib.chosen:
             dimensions += "   未选入轮播"
         p.drawText(24, h-44, w-206, 26, Qt.AlignVCenter, dimensions)
@@ -245,12 +316,21 @@ class Tile(QStyledItemDelegate):
         elif result:
             p.setPen(QColor(MUTED))
             p.setFont(font(13))
-            p.drawText(rect, Qt.AlignCenter, "图片不可用")
+            p.drawText(rect, Qt.AlignCenter, "壁纸不可用")
         if hovered or current or (view.managing and checked) or option.state & QStyle.State_HasFocus:
             p.setBrush(Qt.NoBrush)
             color = accent if current or (view.managing and checked) else "#B6AFEA"
             p.setPen(QPen(QColor(color), 2.5 if current else 2))
             p.drawRoundedRect(rect.adjusted(-3, -3, 3, 3), 14, 14)
+        if animated(path):
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(23, 21, 49, 180))
+            badge = QRect(rect.x()+9, rect.y()+9, 62, 24)
+            p.drawRoundedRect(badge, 8, 8)
+            icon("play", "white", 12).paint(p, badge.x()+6, badge.y()+6, 12, 12)
+            p.setPen(Qt.white)
+            p.setFont(font(12, True))
+            p.drawText(badge.adjusted(14, 0, 0, 0), Qt.AlignCenter, "动态")
         tick = check_rect(rect)
         p.setPen(QPen(QColor(255, 255, 255, 230), 1.5))
         p.setBrush(QColor(accent) if checked else QColor(0, 0, 22, 90))
@@ -447,6 +527,9 @@ class Gallery(QListView):
             return
         row, path = idx.row(), idx.data()
         menu = QMenu(self)
+        if animated(path):
+            menu.addAction("仅循环播放此动态壁纸", lambda: self.player.play_only(path))
+            menu.addSeparator()
         included = path in self.player.lib.chosen
         menu.addAction("取消勾选" if included else "加入轮播", lambda: self.toggle(path))
         menu.addAction("移到最前", lambda: self.move_tile(row, 0)).setEnabled(row > 0)

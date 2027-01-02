@@ -1,3 +1,4 @@
+import shutil
 from pathlib import Path
 
 from PyQt5.QtCore import QStandardPaths, Qt, QTimer, QSize
@@ -6,9 +7,11 @@ from PyQt5.QtWidgets import (QApplication, QButtonGroup, QFileDialog, QHBoxLayou
                              QMainWindow, QMenu, QMessageBox, QShortcut, QSystemTrayIcon,
                              QVBoxLayout, QWidget)
 
-from . import desktop
+from . import desktop, VERSION
+from .updates import Updates, DISABLED
 from .gallery import Gallery, Preview
-from .images import Pictures
+from .images import EXTENSIONS, Pictures
+from .motion import MOVIES, animated, supported
 from .style import DANGER, MUTED, PURPLE, Stepper, Switch, button, icon
 
 
@@ -59,7 +62,7 @@ class MainWindow(QMainWindow):
         self.gallery.marked_changed.connect(self.update_bar)
         self.gallery.open_preview.connect(self.preview.fullscreen)
         layout.addWidget(self.gallery, 1)
-        self.empty = label("将图片或文件夹拖到这里添加壁纸\n支持 JPG、PNG、WebP 和 BMP 格式", "muted")
+        self.empty = label("拖入图片、视频或文件夹\n支持 MP4、WebM、MOV、MKV、GIF 和常用图片格式", "muted")
         self.empty.setStyleSheet("background: #EFF0F8; border: 2px dashed #DADCEA; border-radius: 15px;")
         self.empty.setAlignment(Qt.AlignCenter)
         layout.addWidget(self.empty, 1)
@@ -69,6 +72,9 @@ class MainWindow(QMainWindow):
         self.notice_timer = QTimer(self, singleShot=True, interval=3600)
         self.notice_timer.timeout.connect(self.notice.hide)
         self.notice.hide()
+        self.updates = Updates(self)
+        self.updates.message.connect(self.message)
+        self.restart = False
         self.tray = None
         if tray and QSystemTrayIcon.isSystemTrayAvailable():
             self.make_tray()
@@ -169,17 +175,20 @@ class MainWindow(QMainWindow):
         self.summary = label("", "muted")
         bar.addWidget(self.summary)
         bar.addStretch()
+        self.solo = button(" 仅循环此项", lambda: self.player.play_only(self.player.preview),
+                           "loop", PURPLE)
+        self.solo.setToolTip("仅勾选当前动态壁纸并开始播放，点击全选可恢复全库轮播")
         self.manage = button(" 管理", self.toggle_manage, "manage", "#565870")
-        self.manage.setToolTip("选择多张图片，从壁纸库移除")
+        self.manage.setToolTip("选择多张壁纸，从壁纸库移除")
         self.select_all = button("全选", self.toggle_all)
         self.cancel = button("取消", self.cancel_manage)
         self.delete = button(" 移除", self.remove_marked, "trash", DANGER, "remove")
-        self.add_files = button(" 添加图片", self.choose_files, "plus", PURPLE, "add")
-        self.add_files.setToolTip("从电脑选择一张或多张图片 (Ctrl+O)")
+        self.add_files = button(" 添加壁纸", self.choose_files, "plus", PURPLE, "add")
+        self.add_files.setToolTip("选择图片、视频或 GIF (Ctrl+O)")
         self.extra = button("", self.import_menu, "down", PURPLE, "extra", 16)
         self.extra.setToolTip("添加文件夹 (Ctrl+Shift+O)")
         self.extra.setAccessibleName("更多导入选项")
-        for item in (self.select_all, self.cancel, self.delete, self.manage):
+        for item in (self.solo, self.select_all, self.cancel, self.delete, self.manage):
             bar.addWidget(item)
         add = row()
         add.addWidget(self.add_files)
@@ -226,15 +235,28 @@ class MainWindow(QMainWindow):
         menu.addAction("恢复轮播前的壁纸", self.player.restore).setEnabled(bool(self.lib.original))
         menu.addAction("使用说明", self.help)
         menu.addSeparator()
+        auto = menu.addAction("自动更新")
+        auto.setCheckable(True)
+        auto.setToolTip("启动后及每 24 小时检查正式版。用户版自动安装，系统版需授权。")
+        auto.setChecked(not DISABLED.exists())
+        auto.triggered.connect(self.updates.enable)
+        if self.updates.installed:
+            menu.addAction(f"重启应用更新至 v{self.updates.installed}", self.restart_app)
+        elif self.updates.ready:
+            menu.addAction(f"安装 v{self.updates.ready}（系统授权）", self.updates.install_system)
+        else:
+            menu.addAction(f"检查更新  ·  v{VERSION}", lambda: self.updates.check(True))
+        menu.addSeparator()
         menu.addAction("退出映景", self.quit)
         menu.exec_(self.more.mapToGlobal(self.more.rect().bottomLeft()))
         menu.deleteLater()
 
     def help(self):
         QMessageBox.information(self, "使用映景", (
-            "添加图片或拖入文件夹，勾选需要轮播的图片。拖动缩略图可调整顺序。\n\n"
+            "添加图片、视频或 GIF，勾选壁纸，拖动缩略图可调整顺序。\n\n"
+            "动态壁纸需要 X11 和 FFmpeg。视频静音循环，单独勾选一项可一直播放，混排时按间隔切换。暂停会关闭动态桌面并显示底下的系统壁纸。\n\n"
             "播放数量减少时从末尾取消勾选，增加时从前往后补选。已限制数量时，新图片默认不勾选。\n\n"
-            "播放时单击已勾选的图片可立即切换桌面。右键可移除单张，管理可批量移除，原图始终保留。\n\n"
+            "播放时单击已勾选的图片可立即切换桌面。右键可移除单张，管理可批量移除，原文件始终保留。\n\n"
             "轮播时关闭窗口会继续在后台运行。再次打开应用可暂停或退出。启用自动轮播后，下次登录会重新开始。"))
 
     def update_bar(self):
@@ -245,6 +267,8 @@ class MainWindow(QMainWindow):
                              f"已勾选 {len(self.lib.chosen)} / {total} 张")
         for control in (self.manage, self.add_files, self.extra):
             control.setVisible(not managing)
+        self.solo.setVisible(not managing and supported() and animated(self.player.preview)
+                             and self.lib.chosen != {self.player.preview})
         self.manage.setEnabled(bool(total))
         for control in (self.delete, self.select_all, self.cancel):
             control.setVisible(managing)
@@ -277,7 +301,7 @@ class MainWindow(QMainWindow):
         if not paths:
             return
         confirm = QMessageBox(QMessageBox.Question, "从壁纸库移除",
-                              f"确定移除这 {len(paths)} 张图片吗？\n电脑上的原图会保留。",
+                              f"确定移除这 {len(paths)} 张壁纸吗？\n电脑上的原文件会保留。",
                               parent=self)
         accept = confirm.addButton("移除", QMessageBox.DestructiveRole)
         cancel = confirm.addButton("取消", QMessageBox.RejectRole)
@@ -289,25 +313,32 @@ class MainWindow(QMainWindow):
         self.lib.remove(paths)
         self.gallery.gallery_model.reset()
         self.player.edited()
-        self.message(f"已从壁纸库移除 {len(paths)} 张，原图已保留")
+        self.message(f"已从壁纸库移除 {len(paths)} 张，原文件已保留")
 
     def import_menu(self):
         menu = QMenu(self)
+        menu.addAction("添加动态壁纸", lambda: self.choose_files(True))
         menu.addAction("添加文件夹", self.choose_folder)
         if Path("/usr/share/backgrounds").is_dir():
             menu.addAction("添加 Ubuntu 系统壁纸", lambda: self.add(["/usr/share/backgrounds"]))
         menu.exec_(self.extra.mapToGlobal(self.extra.rect().bottomLeft()))
         menu.deleteLater()
 
-    def choose_files(self):
+    def choose_files(self, movies_only=False):
+        def patterns(types):
+            return " ".join(f"*{ext} *{ext.upper()}" for ext in sorted(types))
+
+        movies = f"动态壁纸 ({patterns(MOVIES)})"
+        filters = (f"全部壁纸 ({patterns(EXTENSIONS)});;{movies};;"
+                   f"静态图片 ({patterns(EXTENSIONS - MOVIES)})")
         paths, _ = QFileDialog.getOpenFileNames(self, "选择壁纸", self.folder,
-            "图片 (*.jpg *.jpeg *.png *.webp *.bmp *.JPG *.JPEG *.PNG *.WEBP *.BMP)")
+                                                movies if movies_only else filters)
         if paths:
             self.folder = str(Path(paths[0]).parent)
             self.add(paths)
 
     def choose_folder(self):
-        path = QFileDialog.getExistingDirectory(self, "添加文件夹中的图片", self.folder)
+        path = QFileDialog.getExistingDirectory(self, "添加文件夹中的壁纸", self.folder)
         if path:
             self.folder = path
             self.add([path])
@@ -324,7 +355,7 @@ class MainWindow(QMainWindow):
         if paths:
             self.cancel_manage()
             self.pending_imports += 1
-            self.message("正在检查图片…")
+            self.message("正在检查壁纸…")
             self.pictures.add(paths, self.lib.paths)
 
     def imported(self, result):
@@ -338,16 +369,24 @@ class MainWindow(QMainWindow):
             if not self.player.running:
                 self.player.preview = new[0]
             self.player.edited()
-            hints.append(f"已添加 {len(new)} 张")
+            videos = sum(animated(path) for path in new)
+            if videos and not supported():
+                hints.append("动态桌面需登录 Ubuntu on Xorg，当前可预览")
+            elif videos:
+                hints.append(f"已添加 {len(new)} 张，含 {videos} 张动态壁纸")
+            else:
+                hints.append(f"已添加 {len(new)} 张")
             if new[0] not in self.lib.chosen:
-                hints.append("勾选新图片即可加入轮播")
+                hints.append("勾选新壁纸即可加入轮播")
             if self.gallery.isVisible():
                 QTimer.singleShot(0, self.gallery.scrollToBottom)
         if bad:
             hints.append(f"{bad} 个文件无法读取或格式不支持")
+            if not shutil.which("ffmpeg"):
+                hints.append("视频和 GIF 需要安装 ffmpeg")
         if duplicates:
-            hints.append(f"跳过 {duplicates} 张重复图片")
-        self.message("，".join(hints) or "未找到支持的图片，请选择图片所在的文件夹")
+            hints.append(f"跳过 {duplicates} 张重复壁纸")
+        self.message("，".join(hints) or "未找到支持的壁纸，请检查文件格式")
 
     def refresh(self):
         active = self.player.running
@@ -366,6 +405,9 @@ class MainWindow(QMainWindow):
             b.setIconSize(QSize(17, 17))
         self.play.setEnabled(bool(self.lib.chosen))
         action = "继续轮播" if self.player.paused else "开始轮播"
+        if (not active and supported() and animated(self.player.preview)
+                and self.player.preview in self.lib.chosen):
+            action = "播放动态壁纸"
         if active:
             action = "暂停轮播"
         self.play.setText("  " + action)
@@ -400,6 +442,7 @@ class MainWindow(QMainWindow):
         self.tray_toggle = menu.addAction("开始轮播", self.player.toggle)
         self.tray_next = menu.addAction("下一张", lambda: self.player.step())
         menu.addSeparator()
+        menu.addAction("检查更新", lambda: self.updates.check(True))
         menu.addAction("退出映景", self.quit)
         self.tray.setContextMenu(menu)
         self.tray.activated.connect(lambda reason: self.present() if reason in
@@ -414,14 +457,23 @@ class MainWindow(QMainWindow):
         self.raise_()
         self.activateWindow()
 
+    def restart_app(self):
+        self.resume = self.player.running
+        self.restart = True
+        self.quit()
+
     def quit(self):
+        if self.updates.installer.state() != self.updates.installer.NotRunning:
+            self.message("系统正在安装更新，请在完成后退出。")
+            return
         self.player.pause()
         if self.tray:
             self.tray.hide()
         QApplication.quit()
 
     def closeEvent(self, event):
-        if self.player.running or self.pending_imports:
+        if (self.player.running or self.pending_imports
+                or self.updates.installer.state() != self.updates.installer.NotRunning):
             event.ignore()
             self.hide()
             self.pictures.clear()

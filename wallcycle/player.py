@@ -2,11 +2,14 @@
 
 import math
 import time
+from pathlib import Path
 
 from PIL import Image
 from PyQt5.QtCore import QObject, QTimer, Qt, pyqtSignal
 
 from .library import Sequence
+from .motion import Motion, animated
+from . import motion
 
 
 class Player(QObject):
@@ -18,6 +21,8 @@ class Player(QObject):
         self.lib = library
         self.desktop = desktop
         self.config = config
+        self.motion = Motion(self)
+        self.motion.decoder.failed.connect(self._video_failed)
         self.queue = Sequence()
         self.preview = library.current or next(iter(library.paths), "")
         self.timer = QTimer(self, singleShot=True, timerType=Qt.PreciseTimer)
@@ -52,6 +57,9 @@ class Player(QObject):
             return
         if time.monotonic() < self.deadline:
             self._wait()
+        elif self.motion.decoder.path and len(self._choices()) == 1:
+            if not self._background_changed():
+                self.schedule()
         else:
             self.step()
 
@@ -73,6 +81,11 @@ class Player(QObject):
         path = preferred if preferred in choices else self.preview
         self._display(path if path in choices else next(iter(choices), ""))
 
+    def play_only(self, path):
+        if path in self.lib.paths:
+            self.lib.chosen = {path}
+            self.play(path)
+
     def _background_changed(self):
         if not self.running or self.desktop.snapshot() == self.expected:
             return False
@@ -83,13 +96,33 @@ class Player(QObject):
         self.notice.emit("系统壁纸已更换，映景已暂停轮播。")
         return True
 
+    def _video_failed(self):
+        if self.running:
+            self.unavailable.add(self.lib.current)
+            self.notice.emit("动态壁纸解码失败，已跳过。请检查视频文件。")
+            self.step()
+
     def _display(self, path):
         # Check the next file right before use. A removable drive can disappear
         # between two ticks, even if its thumbnail is still visible.
         while path:
+            movie = animated(path)
+            if movie and not motion.supported():
+                self.unavailable.update(entry for entry in self.lib.playlist if animated(entry))
+                path = next(iter(self._choices()), "")
+                if not path:
+                    self.pause()
+                    self.notice.emit("动态桌面需要 X11，请在登录时选择「Ubuntu on Xorg」。")
+                    return
+                self.notice.emit("动态桌面需要 X11，当前会话只轮播静态壁纸。")
+                continue
             try:
-                with Image.open(path) as image:
-                    image.verify()
+                if movie:
+                    if not Path(path).is_file():
+                        raise FileNotFoundError(path)
+                else:
+                    with Image.open(path) as image:
+                        image.verify()
             except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
                 self.unavailable.add(path)
                 remaining = self._choices()
@@ -105,13 +138,19 @@ class Player(QObject):
                     return
                 if not self.lib.original:
                     self.lib.original = self.desktop.snapshot()
-                self.desktop.show(path)
+                if movie:
+                    # Keep GNOME's own wallpaper underneath the animated layer.
+                    self.expected = self.desktop.snapshot()
+                    self.motion.start(path)
+                else:
+                    self.desktop.show(path)
+                    self.expected = self.desktop.wallpaper(path)
+                    self.motion.stop()
             except (RuntimeError, OSError, ValueError) as exc:
                 self.pause()
                 self.notice.emit(f"无法切换壁纸。{exc}")
                 return
             self.lib.current = self.preview = path
-            self.expected = self.desktop.wallpaper(path)
             self.running = True
             self.paused = False
             if self._background_changed():
@@ -122,11 +161,12 @@ class Player(QObject):
             return
         self.pause()
         if self.lib.chosen:
-            self.notice.emit("找不到可用的图片，已暂停。请检查原文件位置后重新开始。")
+            self.notice.emit("找不到可用的壁纸，已暂停。请检查原文件位置后重新开始。")
 
     def pause(self):
         self.paused = self.paused or self.running
         self.running = False
+        self.motion.stop()
         self.timer.stop()
         self.changed.emit()
 

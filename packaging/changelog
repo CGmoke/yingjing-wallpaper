@@ -1,3 +1,10 @@
+yingjing-wallpaper (1.1.0) unstable; urgency=medium
+
+  * Loop local video and GIF wallpapers on X11 and preview them in the gallery.
+  * Add signed stable updates with per-user and system package support.
+
+ -- Local build <yingjing@local.invalid>  Sat, 02 Jan 2027 15:22:00 +0800
+
 yingjing-wallpaper (1.0.1) unstable; urgency=medium
 
   * Pause playback on external GNOME wallpaper changes.

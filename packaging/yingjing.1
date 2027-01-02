@@ -1,4 +1,4 @@
-.TH YINGJING 1 "January 2027" "1.0.1" "User Commands"
+.TH YINGJING 1 "January 2027" "1.1.0" "User Commands"
 .SH NAME
 yingjing \- manage and rotate local wallpapers on Ubuntu GNOME
 .SH SYNOPSIS
@@ -9,6 +9,10 @@ Open the Chinese-language wallpaper manager. Select images, change the
 rotation interval and reorder the list. Removing entries leaves originals
 on disk. Closing a running slideshow hides the window. Run the command
 again to reopen it.
+Videos and GIFs loop silently on X11, sharing the slideshow with still
+images. Pausing removes the video layer. On Wayland, motion is available
+in previews only. The application checks for signed releases on startup
+and daily. The settings menu includes update controls.
 .SH OPTIONS
 .TP
 .B \-\-autoplay

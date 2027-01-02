@@ -2,6 +2,7 @@
 """Ubuntu GNOME wallpaper player."""
 
 import argparse
+import os
 import sys
 
 from PyQt5.QtCore import QObject, QTimer, Qt, pyqtSlot
@@ -69,7 +70,12 @@ def main():
     commands.window = MainWindow(Player(library, desktop, CONFIG))
     bus.registerObject("/Player", commands, QDBusConnection.ExportAllSlots)
     QTimer.singleShot(0, lambda: commands.command(command))
-    return app.exec_()
+    result = app.exec_()
+    if commands.window.restart:
+        bus.unregisterService(APP_ID)
+        os.execv(sys.executable, [sys.executable, os.path.realpath(__file__),
+                                  *(["--autoplay"] if commands.window.resume else [])])
+    return result
 
 
 if __name__ == "__main__":
